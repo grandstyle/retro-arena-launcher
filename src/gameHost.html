@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>Retro Arena</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #000; overflow: hidden;
+      font-family: Consolas, 'Segoe UI', monospace;
+    }
+    #game-frame {
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      border: none; background: #000;
+    }
+    #game-frame.paused {
+      pointer-events: none;
+    }
+    #crosshair {
+      position: fixed; top: 50%; left: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none; z-index: 9000;
+      display: none;
+    }
+    #backdrop {
+      position: fixed; inset: 0;
+      background: rgba(0, 0, 0, 0.42);
+      display: none; z-index: 9500;
+      cursor: default;
+    }
+    #overlay {
+      position: fixed; top: 0; left: 0; right: 0;
+      background: rgba(10, 10, 10, 0.96);
+      border-bottom: 2px solid #f5a623;
+      padding: 12px 16px;
+      display: none; flex-direction: column; align-items: center; gap: 8px;
+      z-index: 9999;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.9);
+      cursor: default;
+    }
+    .ov-row {
+      display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
+    }
+    .ov-btn {
+      background: #1b1b1b; color: #e6e6e6;
+      border: 1px solid #f5a623;
+      padding: 8px 15px;
+      font-family: Consolas, monospace; font-size: 12px; font-weight: 700;
+      letter-spacing: 1px; cursor: pointer;
+    }
+    .ov-btn:hover { filter: brightness(1.18); }
+    .ov-btn.primary { background: #f5a623; color: #090909; }
+    .ov-btn.danger { background: #7f1d1d; color: #fff; border-color: #ef4444; }
+    .ov-tip { font-size: 11px; color: #a3a3a3; text-align: center; }
+    #hint {
+      position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+      background: rgba(10, 10, 10, 0.92); color: #f5a623;
+      border: 1px solid rgba(245, 166, 35, 0.7); padding: 7px 16px;
+      font-size: 12px; letter-spacing: 0.5px;
+      z-index: 9800; pointer-events: none; transition: opacity 0.6s ease;
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <iframe id="game-frame" allow="pointer-lock; fullscreen; autoplay; gamepad; microphone; clipboard-read; clipboard-write" allowfullscreen></iframe>
+  <div id="crosshair"></div>
+  <div id="backdrop"></div>
+  <div id="overlay">
+    <div class="ov-row">
+      <button class="ov-btn primary" id="ov-resume">▶ WEITERSPIELEN</button>
+      <button class="ov-btn" id="ov-crosshair">🎯 CROSSHAIR: AUS</button>
+      <button class="ov-btn" id="ov-fullscreen">⛶ VOLLBILD / FENSTER (F11)</button>
+      <button class="ov-btn danger" id="ov-exit">✕ MATCH BEENDEN</button>
+    </div>
+    <div class="ov-tip" id="ov-tip">Mauszeiger freigegeben (F9 / Shift+Tab). Klicke WEITERSPIELEN um zurück ins Spiel zu gehen.</div>
+  </div>
+  <div id="hint">F9 / Shift+Tab = Maus &amp; Menü  •  F11 = Vollbild/Fenster  •  Strg+Q = Match beenden</div>
+
+  <script>
+    const frame = document.getElementById('game-frame');
+    const chEl = document.getElementById('crosshair');
+    const backdrop = document.getElementById('backdrop');
+    const overlay = document.getElementById('overlay');
+    const hintEl = document.getElementById('hint');
+    const btnResume = document.getElementById('ov-resume');
+    const btnCh = document.getElementById('ov-crosshair');
+    const btnFs = document.getElementById('ov-fullscreen');
+    const btnExit = document.getElementById('ov-exit');
+    const tipEl = document.getElementById('ov-tip');
+
+    let state = {
+      netConfig: { debug: false, ordered: false, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
+      playerName: 'Player',
+      crosshair: { enabled: false, color: '#39ff14', style: 'cross-dot', size: 24 },
+      lang: 'de',
+      overlayOpen: false
+    };
+
+    function strings() {
+      if (state.lang === 'en') {
+        return {
+          hint: 'F9 / Shift+Tab = Mouse & Menu  •  F11 = Fullscreen/Window  •  Ctrl+Q = Exit Match',
+          resume: '▶ RESUME GAME',
+          chOn: '🎯 CROSSHAIR: ON',
+          chOff: '🎯 CROSSHAIR: OFF',
+          fs: '⛶ FULLSCREEN / WINDOW (F11)',
+          exit: '✕ EXIT MATCH',
+          tip: 'Mouse unlocked (F9 / Shift+Tab). Click RESUME GAME to return to the match.'
+        };
+      }
+      return {
+        hint: 'F9 / Shift+Tab = Maus & Menü  •  F11 = Vollbild/Fenster  •  Strg+Q = Match beenden',
+        resume: '▶ WEITERSPIELEN',
+        chOn: '🎯 CROSSHAIR: AN',
+        chOff: '🎯 CROSSHAIR: AUS',
+        fs: '⛶ VOLLBILD / FENSTER (F11)',
+        exit: '✕ MATCH BEENDEN',
+        tip: 'Mauszeiger freigegeben (F9 / Shift+Tab). Klicke WEITERSPIELEN um zurück ins Spiel zu gehen.'
+      };
+    }
+
+    function renderCrosshair() {
+      const ch = state.crosshair || {};
+      const S = strings();
+      btnCh.textContent = ch.enabled ? S.chOn : S.chOff;
+      btnCh.style.color = ch.enabled ? (ch.color || '#39ff14') : '#e6e6e6';
+      if (!ch.enabled) {
+        chEl.style.display = 'none';
+        return;
+      }
+      const c = ch.color || '#39ff14';
+      const st = ch.style || 'cross-dot';
+      const sz = Math.max(12, Math.min(44, Number(ch.size) || 24));
+      chEl.style.width = sz + 'px';
+      chEl.style.height = sz + 'px';
+      chEl.style.display = 'block';
+
+      let svgBody = '';
+      if (st === 'cross' || st === 'cross-dot') {
+        svgBody += `
+          <line x1="16" y1="3" x2="16" y2="12" stroke="#000" stroke-width="4"/>
+          <line x1="16" y1="20" x2="16" y2="29" stroke="#000" stroke-width="4"/>
+          <line x1="3" y1="16" x2="12" y2="16" stroke="#000" stroke-width="4"/>
+          <line x1="20" y1="16" x2="29" y2="16" stroke="#000" stroke-width="4"/>
+          <line x1="16" y1="4" x2="16" y2="11" stroke="${c}" stroke-width="2"/>
+          <line x1="16" y1="21" x2="16" y2="28" stroke="${c}" stroke-width="2"/>
+          <line x1="4" y1="16" x2="11" y2="16" stroke="${c}" stroke-width="2"/>
+          <line x1="21" y1="16" x2="28" y2="16" stroke="${c}" stroke-width="2"/>`;
+      } else if (st === 'tight') {
+        svgBody += `
+          <line x1="16" y1="7" x2="16" y2="13" stroke="#000" stroke-width="3.6"/>
+          <line x1="16" y1="19" x2="16" y2="25" stroke="#000" stroke-width="3.6"/>
+          <line x1="7" y1="16" x2="13" y2="16" stroke="#000" stroke-width="3.6"/>
+          <line x1="19" y1="16" x2="25" y2="16" stroke="#000" stroke-width="3.6"/>
+          <line x1="16" y1="8" x2="16" y2="12.5" stroke="${c}" stroke-width="1.8"/>
+          <line x1="16" y1="19.5" x2="16" y2="24" stroke="${c}" stroke-width="1.8"/>
+          <line x1="8" y1="16" x2="12.5" y2="16" stroke="${c}" stroke-width="1.8"/>
+          <line x1="19.5" y1="16" x2="24" y2="16" stroke="${c}" stroke-width="1.8"/>`;
+      } else if (st === 't-cross') {
+        svgBody += `
+          <line x1="16" y1="20" x2="16" y2="29" stroke="#000" stroke-width="4"/>
+          <line x1="3" y1="16" x2="12" y2="16" stroke="#000" stroke-width="4"/>
+          <line x1="20" y1="16" x2="29" y2="16" stroke="#000" stroke-width="4"/>
+          <line x1="16" y1="21" x2="16" y2="28" stroke="${c}" stroke-width="2"/>
+          <line x1="4" y1="16" x2="11" y2="16" stroke="${c}" stroke-width="2"/>
+          <line x1="21" y1="16" x2="28" y2="16" stroke="${c}" stroke-width="2"/>`;
+      } else if (st === 'circle-dot') {
+        svgBody += `
+          <circle cx="16" cy="16" r="10" fill="none" stroke="#000" stroke-width="3.5"/>
+          <circle cx="16" cy="16" r="10" fill="none" stroke="${c}" stroke-width="1.8"/>`;
+      }
+      if (st === 'dot' || st === 'cross-dot' || st === 'circle-dot' || st === 't-cross') {
+        svgBody += `<circle cx="16" cy="16" r="2.6" fill="#000"/><circle cx="16" cy="16" r="1.6" fill="${c}"/>`;
+      }
+      chEl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${sz}" height="${sz}" viewBox="0 0 32 32">${svgBody}</svg>`;
+    }
+
+    function setOverlayOpen(open) {
+      state.overlayOpen = !!open;
+      if (state.overlayOpen) {
+        try { document.exitPointerLock?.(); } catch {}
+        frame.classList.add('paused');
+        backdrop.style.display = 'block';
+        overlay.style.display = 'flex';
+      } else {
+        backdrop.style.display = 'none';
+        overlay.style.display = 'none';
+        frame.classList.remove('paused');
+        frame.focus();
+      }
+    }
+
+    // Respond to DOS.Zone iframe messages (WebRTC netConfig & player info!)
+    window.addEventListener('message', (ev) => {
+      if (!ev.data || typeof ev.data !== 'object') return;
+      if (ev.data.event === 'mp.room.createHumbleNet' || ev.data.event === 'mp.room.ready') {
+        frame.contentWindow?.postMessage({ event: 'mp.room.netConfig', netConfig: state.netConfig }, '*');
+        frame.contentWindow?.postMessage({ event: 'mp.room.player', name: state.playerName, token: '' }, '*');
+      }
+    });
+
+    frame.addEventListener('load', () => {
+      setTimeout(() => {
+        frame.contentWindow?.postMessage({ event: 'mp.room.netConfig', netConfig: state.netConfig }, '*');
+        frame.contentWindow?.postMessage({ event: 'mp.room.player', name: state.playerName, token: '' }, '*');
+      }, 200);
+    });
+
+    btnResume.addEventListener('click', () => setOverlayOpen(false));
+    btnCh.addEventListener('click', () => {
+      state.crosshair.enabled = !state.crosshair.enabled;
+      renderCrosshair();
+      window.__retroOverlay?.setCrosshairEnabled(state.crosshair.enabled);
+    });
+    btnFs.addEventListener('click', () => window.__retroOverlay?.toggleFullscreen());
+    btnExit.addEventListener('click', () => window.__retroOverlay?.exitGame());
+
+    window.__retroOverlay?.onInit((cfg) => {
+      state.netConfig = cfg.netConfig;
+      state.playerName = cfg.playerName || 'Player';
+      state.crosshair = cfg.crosshair || state.crosshair;
+      state.lang = cfg.lang || 'de';
+
+      const S = strings();
+      hintEl.textContent = S.hint;
+      btnResume.textContent = S.resume;
+      btnFs.textContent = S.fs;
+      btnExit.textContent = S.exit;
+      tipEl.textContent = S.tip;
+
+      renderCrosshair();
+      frame.src = cfg.url;
+
+      setTimeout(() => { hintEl.style.opacity = '0'; }, 6500);
+      setTimeout(() => { hintEl.style.display = 'none'; }, 7200);
+    });
+
+    window.__retroOverlay?.onToggleOverlay(() => {
+      setOverlayOpen(!state.overlayOpen);
+    });
+  </script>
+</body>
+</html>
