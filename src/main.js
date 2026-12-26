@@ -156,7 +156,15 @@ async function fetchIceServers(preferredDomain) {
     if (!catRes.ok) return { domain: 'dos.zone', iceServers: fallback };
     const cat = await catRes.json();
     const servers = Array.isArray(cat.servers) ? cat.servers : [];
-    const target = (preferredDomain && servers.find(s => s.domain === preferredDomain)) || servers[0];
+    const pickBestServer = () => {
+      const euOrder = ['de', 'nl', 'fr', 'at', 'ch', 'pl', 'cz', 'fi', 'ee', 'mk'];
+      for (const flag of euOrder) {
+        const hit = servers.find(s => String(s.flag || '').toLowerCase() === flag);
+        if (hit) return hit;
+      }
+      return servers.find(s => !String(s.domain || '').includes('nsk.')) || servers[0];
+    };
+    const target = (preferredDomain && servers.find(s => s.domain === preferredDomain)) || pickBestServer();
     if (!target) return { domain: 'dos.zone', iceServers: fallback };
 
     const stunList = Array.isArray(target.iceservers) && target.iceservers.length ? target.iceservers : fallback;
@@ -429,7 +437,14 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   if (${gameId === 'cs16'}) window.instance.executeString('mp_startmoney ${startMoney}');
                   window.instance.executeString('fps_max 60');
                   window.instance.executeString('r_norefresh 1');
-                  window.instance.executeString(${gameId === 'cs16' ? `'chooseteam; menuselect 6'` : `'spectate'`});
+                  if (${gameId === 'cs16'}) {
+                    window.instance.executeString('chooseteam; menuselect 6');
+                  } else {
+                    window.instance.executeString('restart');
+                    setTimeout(() => {
+                      try { window.instance?.executeString('spectate'); } catch {}
+                    }, 3000);
+                  }
                 }
               } catch {}
             })();
@@ -860,7 +875,9 @@ async function launchGameWindow({ url, title, roomAlias, fullscreen, rtcServer, 
             b.textContent = label;
             Object.assign(b.style, {
               background: bg, color: fg, border: '1px solid #f5a623',
-              padding: '8px 15px', fontFamily: 'Consolas, monospace', fontSize: '12px',
+              padding: '0 15px', height: '34px',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              fontFamily: 'Consolas, monospace', fontSize: '12px', lineHeight: '1',
               fontWeight: '700', letterSpacing: '1px', cursor: 'pointer'
             });
             b.onclick = (e) => { e.stopPropagation(); onClick(b); };
