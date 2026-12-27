@@ -1,6 +1,6 @@
 {
   "name": "doszone-retro-launcher",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Retro Arena Launcher for DOS.Zone (Half-Life DM, Quake 3, Unreal Tournament 99, Counter-Strike 1.6)",
   "main": "src/main.js",
   "scripts": {

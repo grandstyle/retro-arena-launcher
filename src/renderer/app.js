@@ -155,6 +155,8 @@ function applyLanguage() {
 
   document.getElementById('txt-create-name').textContent = L.createServerName;
   document.getElementById('create-name').placeholder = L.createServerPlaceholder;
+  document.getElementById('txt-create-welcome').textContent = L.createWelcome;
+  document.getElementById('create-welcome').placeholder = L.createWelcomePlaceholder;
   document.getElementById('txt-create-map').textContent = L.createMap;
   document.getElementById('txt-create-gametype').textContent = L.createGamemode;
   document.getElementById('txt-create-max').textContent = L.createMaxPlayers;
@@ -709,6 +711,7 @@ function renderServerTable() {
       <td class="col-map">${escapeHtml(r.map)}</td>
       <td class="col-mode"><span class="tag">${escapeHtml(r.mode)}</span></td>
       <td class="col-type">${typeHtml}</td>
+      <td class="col-region">${r.region ? `<span class="tag">${escapeHtml(r.region)}</span>` : '—'}</td>
       <td class="col-bots">${r.bots > 0 ? `<span class="tag">${r.bots}</span>` : '—'}</td>
       <td class="col-players ${playerClass}">${r.players} / ${r.maxPlayers}</td>
     `;
@@ -920,6 +923,8 @@ function openCreateModal() {
   document.getElementById('wrap-create-fraglimit').classList.toggle('hidden', activeGameId === 'cs16');
   document.getElementById('wrap-create-flaglimit').classList.toggle('hidden', activeGameId !== 'ut');
   document.getElementById('wrap-create-gravity').classList.toggle('hidden', activeGameId !== 'hldm' && activeGameId !== 'cs16');
+  document.getElementById('wrap-create-welcome').classList.toggle('hidden', activeGameId !== 'hldm' && activeGameId !== 'cs16');
+  document.getElementById('create-welcome').value = '';
   document.getElementById('wrap-create-startmoney').classList.toggle('hidden', activeGameId !== 'cs16');
 
   document.getElementById('create-max-players').value = activeGameId === 'q3' ? 12 : 16;
@@ -968,6 +973,7 @@ async function confirmCreateServer() {
       flagLimit: Number(document.getElementById('create-flaglimit').value || 5),
       gravity: Number(document.getElementById('create-gravity').value || 800),
       startMoney: Number(document.getElementById('create-startmoney').value || 800),
+      welcomeMsg: document.getElementById('create-welcome').value.trim(),
       backgroundOnly
     });
 

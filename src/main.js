@@ -345,7 +345,7 @@ function stopBackgroundHost(hostId) {
   notifyHostChanged();
 }
 
-function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcServer, ordered, hostPeerId }) {
+function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcServer, ordered, hostPeerId, welcomeMsg }) {
   const hostId = roomObject.room;
   const hostUid = generateRandomId(12);
   const hostSecret = generateRandomId(20);
@@ -415,11 +415,20 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     const gravity = Number(roomObject.createSettings?.gravity || 800);
     const fragLim = Number(roomObject.createSettings?.fragLimit || 0);
     const startMoney = Number(roomObject.createSettings?.startMoney || 800);
+    const cleanWelcome = String(welcomeMsg || '').replace(/[\r\n";]/g, ' ').trim();
 
     win.webContents.on('console-message', (_e, _lvl, msg) => {
       if (!msg || msg.startsWith('Writing file ')) return;
       if (msg.includes('Electron Security Warning')) return;
       appendHostLog(hostId, msg);
+      if (isXash && cleanWelcome && msg.includes('entered the game') && !msg.includes('[BOT]') && !msg.includes('Spectator')) {
+        setTimeout(() => {
+          if (!win || win.isDestroyed()) return;
+          win.webContents.executeJavaScript(`
+            (() => { try { window.instance?.executeString(${JSON.stringify(`say "${cleanWelcome}"`)}); } catch {} })();
+          `).catch(() => {});
+        }, 2500);
+      }
       if (isXash && !hostCmdsApplied && (msg.includes('Custom resource propagation complete') || msg.includes('player server started'))) {
         hostCmdsApplied = true;
         setTimeout(() => finishHostBoot(hostId), 2000);
@@ -1174,7 +1183,7 @@ ipcMain.handle('catalog:get', () => GAME_CATALOG);
 
 ipcMain.handle('api:fetchRooms', async () => {
   const peerId = currentSettings?.peerId || 0;
-  const [roomsRes, lookupRes] = await Promise.all([
+  const [roomsRes, lookupRes, rtcRes] = await Promise.all([
     fetch(`${CLOUD_API}/room/get?peerid=${peerId}`, {
       headers: { Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
       signal: AbortSignal.timeout(8000)
@@ -1182,6 +1191,10 @@ ipcMain.handle('api:fetchRooms', async () => {
     fetch(`${NET_API}/lookup`, {
       headers: { Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
       signal: AbortSignal.timeout(8000)
+    }).catch(() => null),
+    fetch(`${CLOUD_API}/rtc/servers?catalog=1`, {
+      headers: { Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
+      signal: AbortSignal.timeout(6000)
     }).catch(() => null)
   ]);
 
@@ -1192,6 +1205,16 @@ ipcMain.handle('api:fetchRooms', async () => {
   const data = await roomsRes.json();
   const lookupData = lookupRes && lookupRes.ok ? await lookupRes.json().catch(() => ({ aliases: [] })) : { aliases: [] };
   const activeAliases = new Set(lookupData.aliases || []);
+
+  const rtcCatalog = rtcRes && rtcRes.ok ? await rtcRes.json().catch(() => ({ servers: [] })) : { servers: [] };
+  const regionByDomain = new Map();
+  for (const s of (rtcCatalog.servers || [])) {
+    if (!s.domain) continue;
+    let code = s.flag ? String(s.flag).toUpperCase() : '';
+    if (!code && String(s.domain).startsWith('spb.')) code = 'RU';
+    if (!code && String(s.domain).startsWith('nsk.')) code = 'RU';
+    if (code) regionByDomain.set(s.domain, code);
+  }
 
   const peersByRoom = new Map();
   for (const peer of (data.connected_peers || [])) {
@@ -1234,6 +1257,7 @@ ipcMain.handle('api:fetchRooms', async () => {
       owner: Number(rawRoom.owner || 0),
       isDedicated,
       rtcServer: rawRoom.rtcServer || '',
+      region: regionByDomain.get(rawRoom.rtcServer || '') || '',
       name: serverName,
       map: mapName,
       nextMap: cs.nextMap && cs.nextMap !== 'not set' ? cs.nextMap : '',
@@ -1424,7 +1448,7 @@ ipcMain.handle('host:join', async (_event, hostId) => {
 });
 
 ipcMain.handle('game:create', async (_event, config) => {
-  const { gameId, name, map, maxPlayers, botCount, botSkill, gametype, fragLimit, timeLimit, flagLimit, teamplay, gravity, startMoney, backgroundOnly } = config;
+  const { gameId, name, map, maxPlayers, botCount, botSkill, gametype, fragLimit, timeLimit, flagLimit, teamplay, gravity, startMoney, welcomeMsg, backgroundOnly } = config;
   const gameMeta = GAME_CATALOG[gameId];
   if (!gameMeta) throw new Error('Unknown game');
 
@@ -1573,7 +1597,8 @@ ipcMain.handle('game:create', async (_event, config) => {
       map: mapEntry.map,
       rtcServer: rtcInfo.domain,
       ordered: currentSettings.ordered,
-      hostPeerId: peerId
+      hostPeerId: peerId,
+      welcomeMsg
     });
     return {
       ok: true,
