@@ -426,6 +426,9 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
 
     let hostCmdsApplied = false;
     let waitingForHldmRestart = false;
+    let countingStatusBots = false;
+    let statusActiveCount = 0;
+    let statusNonHostLines = 0;
     const isXash = gameId === 'hldm' || gameId === 'cs16';
     const rawMaxP = Number(roomObject.createSettings?.maxPlayers || 16);
     const botsN = Number(roomObject.createSettings?.botCount || 0);
@@ -461,12 +464,22 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
       if (!msg || msg.startsWith('Writing file ')) return;
       if (msg.includes('Electron Security Warning')) return;
       appendHostLog(hostId, msg);
+      if (countingStatusBots) {
+        const mPlayers = msg.match(/players\s*:\s*(\d+)\s+active/i);
+        if (mPlayers) {
+          statusActiveCount = Math.max(statusActiveCount, Number(mPlayers[1]) || 0);
+        }
+        const mRow = msg.match(/(?:^|\]\s*)#\s*\d+\s+"([^"]+)"/);
+        if (mRow && mRow[1].toLowerCase() !== 'spectator') {
+          statusNonHostLines += 1;
+        }
+      }
       if (waitingForHldmRestart && msg.includes('Custom resource propagation complete')) {
         waitingForHldmRestart = false;
         setTimeout(() => {
           if (!win || win.isDestroyed()) return;
           const targetBots = Number(entry.info?.roomObject?.createSettings?.botCount ?? botsN) || 0;
-          appendHostLog(hostId, `🤖 Restart abgeschlossen — aktiviere Spectator & spawne ${targetBots} Bot(s)...`);
+          appendHostLog(hostId, `🤖 Restart abgeschlossen — aktiviere Spectator & prüfe Bots (Ziel: ${targetBots})...`);
           win.webContents.executeJavaScript(`
             (() => {
               try {
@@ -478,16 +491,43 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   window.instance.executeString('fps_max 60');
                   window.instance.executeString('r_norefresh 1');
                   window.instance.executeString('spectate');
-                  const n = ${targetBots};
-                  for (let i = 0; i < n; i++) {
-                    setTimeout(() => {
-                      try { window.instance?.executeString('addbot'); } catch {}
-                    }, 500 + i * 350);
-                  }
                 }
               } catch {}
             })();
           `).catch(() => {});
+
+          if (targetBots > 0) {
+            setTimeout(() => {
+              if (!win || win.isDestroyed()) return;
+              countingStatusBots = true;
+              statusActiveCount = 0;
+              statusNonHostLines = 0;
+              win.webContents.executeJavaScript(`
+                (() => { try { window.instance?.executeString('status'); } catch {} })();
+              `).catch(() => {});
+              setTimeout(() => {
+                countingStatusBots = false;
+                if (!win || win.isDestroyed()) return;
+                const existing = Math.max(Math.max(0, statusActiveCount - 1), statusNonHostLines);
+                const needed = Math.max(0, targetBots - existing);
+                if (needed === 0) {
+                  appendHostLog(hostId, `🤖 ${existing} Bot(s) bereits aktiv — keine weiteren Bots nötig.`);
+                } else {
+                  appendHostLog(hostId, `🤖 ${existing}/${targetBots} Bots aktiv — ergänze ${needed} Bot(s)...`);
+                  win.webContents.executeJavaScript(`
+                    (() => {
+                      const n = ${needed};
+                      for (let i = 0; i < n; i++) {
+                        setTimeout(() => {
+                          try { window.instance?.executeString('addbot'); } catch {}
+                        }, 300 + i * 350);
+                      }
+                    })();
+                  `).catch(() => {});
+                }
+              }, 900);
+            }, 1200);
+          }
         }, 1500);
         return;
       }
