@@ -427,12 +427,87 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     let hostCmdsApplied = false;
     let waitingForHldmRestart = false;
     let waitingForHldmMapChange = false;
+    let mapReloadFallbackTimer = null;
+    let lastPostLoadCheckAt = 0;
     let countingStatusBots = false;
     let statusActiveCount = 0;
     let statusNonHostLines = 0;
     let lastSpecRescueAt = 0;
     entry.expectMapReload = () => {
-      if (isXash) waitingForHldmMapChange = true;
+      if (isXash && hostCmdsApplied) waitingForHldmMapChange = true;
+    };
+
+    const runPostLoadSetup = (reason) => {
+      const nowTs = Date.now();
+      if (nowTs - lastPostLoadCheckAt < 4000) return;
+      lastPostLoadCheckAt = nowTs;
+      waitingForHldmRestart = false;
+      waitingForHldmMapChange = false;
+      if (mapReloadFallbackTimer) {
+        clearTimeout(mapReloadFallbackTimer);
+        mapReloadFallbackTimer = null;
+      }
+      setTimeout(() => {
+        if (!win || win.isDestroyed()) return;
+        const targetBots = Number(entry.info?.roomObject?.createSettings?.botCount ?? botsN) || 0;
+        appendHostLog(hostId, `🤖 ${reason} — aktiviere Spectator & prüfe Bots (Ziel: ${targetBots})...`);
+        win.webContents.executeJavaScript(`
+          (() => {
+            try {
+              if (window.instance && typeof window.instance.executeString === 'function') {
+                window.instance.executeString('name "Spectator"');
+                window.instance.executeString('allow_spectators 1');
+                window.instance.executeString('sv_gravity ${gravity}');
+                if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
+                if (${gameId === 'cs16'}) window.instance.executeString('mp_startmoney ${startMoney}');
+                window.instance.executeString('fps_max 60');
+                window.instance.executeString('r_norefresh 1');
+                window.instance.executeString('gl_picmip 3');
+                window.instance.executeString('gl_max_size 64');
+                if (${gameId === 'cs16'}) {
+                  window.instance.executeString('chooseteam');
+                  setTimeout(() => { try { window.instance?.executeString('menuselect 6'); } catch {} }, 400);
+                } else {
+                  window.instance.executeString('spectate');
+                }
+              }
+            } catch {}
+          })();
+        `).catch(() => {});
+
+        if (gameId === 'hldm' && targetBots > 0) {
+          setTimeout(() => {
+            if (!win || win.isDestroyed()) return;
+            countingStatusBots = true;
+            statusActiveCount = 0;
+            statusNonHostLines = 0;
+            win.webContents.executeJavaScript(`
+              (() => { try { window.instance?.executeString('status'); } catch {} })();
+            `).catch(() => {});
+            setTimeout(() => {
+              countingStatusBots = false;
+              if (!win || win.isDestroyed()) return;
+              const existing = Math.max(Math.max(0, statusActiveCount - 1), statusNonHostLines);
+              const needed = Math.max(0, targetBots - existing);
+              if (needed === 0) {
+                appendHostLog(hostId, `🤖 ${existing} Bot(s) bereits aktiv — keine weiteren Bots nötig.`);
+              } else {
+                appendHostLog(hostId, `🤖 ${existing}/${targetBots} Bots aktiv — ergänze ${needed} Bot(s)...`);
+                win.webContents.executeJavaScript(`
+                  (() => {
+                    const n = ${needed};
+                    for (let i = 0; i < n; i++) {
+                      setTimeout(() => {
+                        try { window.instance?.executeString('addbot'); } catch {}
+                      }, 300 + i * 350);
+                    }
+                  })();
+                `).catch(() => {});
+              }
+            }, 1000);
+          }, 5000);
+        }
+      }, 1500);
     };
     const isXash = gameId === 'hldm' || gameId === 'cs16';
     const rawMaxP = Number(roomObject.createSettings?.maxPlayers || 16);
@@ -494,6 +569,10 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
           if (nextMap && nextMap.toLowerCase() !== String(entry.info.map || '').toLowerCase()) {
             syncHostRoomMap(entry, nextMap).catch(() => {});
           }
+          if (mapReloadFallbackTimer) clearTimeout(mapReloadFallbackTimer);
+          mapReloadFallbackTimer = setTimeout(() => {
+            if (waitingForHldmMapChange) runPostLoadSetup('Map-Wechsel abgeschlossen');
+          }, 6000);
         } else if (/\bkilled\s+Spectator\b/i.test(msg)) {
           const nowTs = Date.now();
           if (nowTs - lastSpecRescueAt > 10000) {
@@ -521,93 +600,11 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
         }
       }
       if (waitingForHldmMapChange && msg.includes('Custom resource propagation complete')) {
-        waitingForHldmMapChange = false;
-        setTimeout(() => {
-          if (!win || win.isDestroyed()) return;
-          appendHostLog(hostId, '🗺 Map-Wechsel abgeschlossen — aktiviere Spectator & Server-Settings (Bots bleiben erhalten).');
-          win.webContents.executeJavaScript(`
-            (() => {
-              try {
-                if (window.instance && typeof window.instance.executeString === 'function') {
-                  window.instance.executeString('name "Spectator"');
-                  window.instance.executeString('allow_spectators 1');
-                  window.instance.executeString('sv_gravity ${gravity}');
-                  if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
-                  if (${gameId === 'cs16'}) window.instance.executeString('mp_startmoney ${startMoney}');
-                  window.instance.executeString('fps_max 60');
-                  window.instance.executeString('r_norefresh 1');
-                  window.instance.executeString('gl_picmip 3');
-                  window.instance.executeString('gl_max_size 64');
-                  if (${gameId === 'cs16'}) {
-                    window.instance.executeString('chooseteam');
-                    setTimeout(() => { try { window.instance?.executeString('menuselect 6'); } catch {} }, 400);
-                  } else {
-                    window.instance.executeString('spectate');
-                  }
-                }
-              } catch {}
-            })();
-          `).catch(() => {});
-        }, 1500);
+        runPostLoadSetup('Map-Wechsel abgeschlossen');
         return;
       }
       if (waitingForHldmRestart && msg.includes('Custom resource propagation complete')) {
-        waitingForHldmRestart = false;
-        setTimeout(() => {
-          if (!win || win.isDestroyed()) return;
-          const targetBots = Number(entry.info?.roomObject?.createSettings?.botCount ?? botsN) || 0;
-          appendHostLog(hostId, `🤖 Restart abgeschlossen — aktiviere Spectator & prüfe Bots (Ziel: ${targetBots})...`);
-          win.webContents.executeJavaScript(`
-            (() => {
-              try {
-                if (window.instance && typeof window.instance.executeString === 'function') {
-                  window.instance.executeString('name "Spectator"');
-                  window.instance.executeString('allow_spectators 1');
-                  window.instance.executeString('sv_gravity ${gravity}');
-                  if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
-                  window.instance.executeString('fps_max 60');
-                  window.instance.executeString('r_norefresh 1');
-                  window.instance.executeString('gl_picmip 3');
-                  window.instance.executeString('gl_max_size 64');
-                  window.instance.executeString('spectate');
-                }
-              } catch {}
-            })();
-          `).catch(() => {});
-
-          if (targetBots > 0) {
-            setTimeout(() => {
-              if (!win || win.isDestroyed()) return;
-              countingStatusBots = true;
-              statusActiveCount = 0;
-              statusNonHostLines = 0;
-              win.webContents.executeJavaScript(`
-                (() => { try { window.instance?.executeString('status'); } catch {} })();
-              `).catch(() => {});
-              setTimeout(() => {
-                countingStatusBots = false;
-                if (!win || win.isDestroyed()) return;
-                const existing = Math.max(Math.max(0, statusActiveCount - 1), statusNonHostLines);
-                const needed = Math.max(0, targetBots - existing);
-                if (needed === 0) {
-                  appendHostLog(hostId, `🤖 ${existing} Bot(s) bereits aktiv — keine weiteren Bots nötig.`);
-                } else {
-                  appendHostLog(hostId, `🤖 ${existing}/${targetBots} Bots aktiv — ergänze ${needed} Bot(s)...`);
-                  win.webContents.executeJavaScript(`
-                    (() => {
-                      const n = ${needed};
-                      for (let i = 0; i < n; i++) {
-                        setTimeout(() => {
-                          try { window.instance?.executeString('addbot'); } catch {}
-                        }, 300 + i * 350);
-                      }
-                    })();
-                  `).catch(() => {});
-                }
-              }, 900);
-            }, 4000);
-          }
-        }, 1500);
+        runPostLoadSetup('Restart abgeschlossen');
         return;
       }
       if (isXash && cleanWelcome) {
