@@ -426,11 +426,12 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
 
     let hostCmdsApplied = false;
     let waitingForHldmRestart = false;
+    let waitingForHldmMapChange = false;
     let countingStatusBots = false;
     let statusActiveCount = 0;
     let statusNonHostLines = 0;
     entry.expectMapReload = () => {
-      if (gameId === 'hldm') waitingForHldmRestart = true;
+      if (gameId === 'hldm') waitingForHldmMapChange = true;
     };
     const isXash = gameId === 'hldm' || gameId === 'cs16';
     const rawMaxP = Number(roomObject.createSettings?.maxPlayers || 16);
@@ -479,6 +480,29 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
             statusNonHostLines += 1;
           }
         }
+      }
+      if (waitingForHldmMapChange && msg.includes('Custom resource propagation complete')) {
+        waitingForHldmMapChange = false;
+        setTimeout(() => {
+          if (!win || win.isDestroyed()) return;
+          appendHostLog(hostId, '🗺 Map-Wechsel abgeschlossen — aktiviere Spectator & Server-Settings (Bots bleiben erhalten).');
+          win.webContents.executeJavaScript(`
+            (() => {
+              try {
+                if (window.instance && typeof window.instance.executeString === 'function') {
+                  window.instance.executeString('name "Spectator"');
+                  window.instance.executeString('allow_spectators 1');
+                  window.instance.executeString('sv_gravity ${gravity}');
+                  if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
+                  window.instance.executeString('fps_max 60');
+                  window.instance.executeString('r_norefresh 1');
+                  window.instance.executeString('spectate');
+                }
+              } catch {}
+            })();
+          `).catch(() => {});
+        }, 1500);
+        return;
       }
       if (waitingForHldmRestart && msg.includes('Custom resource propagation complete')) {
         waitingForHldmRestart = false;
@@ -532,7 +556,7 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   `).catch(() => {});
                 }
               }, 900);
-            }, 1200);
+            }, 4000);
           }
         }, 1500);
         return;
@@ -1585,9 +1609,8 @@ ipcMain.handle('host:changeMap', async (_event, payload) => {
     return { ok: false };
   }
   const info = entry.info;
-  const maxP = Number(info.roomObject?.createSettings?.maxPlayers || 16);
   const isXashMap = info.gameId === 'hldm' || info.gameId === 'cs16';
-  const cmds = isXashMap ? [`maxplayers ${maxP}`, `changelevel ${map}`] : [`map ${map}`];
+  const cmds = isXashMap ? [`changelevel ${map}`] : [`map ${map}`];
   if (info.gameId === 'hldm' && typeof entry.expectMapReload === 'function') {
     entry.expectMapReload();
   }
