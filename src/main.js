@@ -244,7 +244,7 @@ function startPresence(roomAlias) {
     if (activeRoomAlias) {
       sendPresenceUpdate(activeRoomAlias);
     }
-  }, 8000);
+  }, 3000);
 }
 
 function stopHostPresence() {
@@ -763,7 +763,7 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
   sendHostPresenceUpdate(entry.info);
   entry.presenceTimer = setInterval(() => {
     if (activeHosts.has(hostId)) sendHostPresenceUpdate(entry.info);
-  }, 8000);
+  }, 3000);
   notifyHostChanged();
 }
 
