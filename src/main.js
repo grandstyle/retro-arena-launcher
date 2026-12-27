@@ -425,6 +425,7 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     try { win.webContents.setBackgroundThrottling(false); } catch {}
 
     let hostCmdsApplied = false;
+    let waitingForHldmRestart = false;
     const isXash = gameId === 'hldm' || gameId === 'cs16';
     const rawMaxP = Number(roomObject.createSettings?.maxPlayers || 16);
     const botsN = Number(roomObject.createSettings?.botCount || 0);
@@ -460,6 +461,36 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
       if (!msg || msg.startsWith('Writing file ')) return;
       if (msg.includes('Electron Security Warning')) return;
       appendHostLog(hostId, msg);
+      if (waitingForHldmRestart && msg.includes('Custom resource propagation complete')) {
+        waitingForHldmRestart = false;
+        setTimeout(() => {
+          if (!win || win.isDestroyed()) return;
+          const targetBots = Number(entry.info?.roomObject?.createSettings?.botCount ?? botsN) || 0;
+          appendHostLog(hostId, `🤖 Restart abgeschlossen — aktiviere Spectator & spawne ${targetBots} Bot(s)...`);
+          win.webContents.executeJavaScript(`
+            (() => {
+              try {
+                if (window.instance && typeof window.instance.executeString === 'function') {
+                  window.instance.executeString('name "Spectator"');
+                  window.instance.executeString('allow_spectators 1');
+                  window.instance.executeString('sv_gravity ${gravity}');
+                  if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
+                  window.instance.executeString('fps_max 60');
+                  window.instance.executeString('r_norefresh 1');
+                  window.instance.executeString('spectate');
+                  const n = ${targetBots};
+                  for (let i = 0; i < n; i++) {
+                    setTimeout(() => {
+                      try { window.instance?.executeString('addbot'); } catch {}
+                    }, 500 + i * 350);
+                  }
+                }
+              } catch {}
+            })();
+          `).catch(() => {});
+        }, 1500);
+        return;
+      }
       if (isXash && cleanWelcome) {
         if (msg.includes('Tracking inbound connection to peer') || msg.includes('accepted channel:')) {
           pendingInboundPeer = true;
@@ -478,6 +509,9 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
         setTimeout(() => finishHostBoot(hostId), 2000);
         setTimeout(() => {
           if (!win || win.isDestroyed()) return;
+          if (gameId !== 'cs16') {
+            waitingForHldmRestart = true;
+          }
           win.webContents.executeJavaScript(`
             (() => {
               try {
@@ -494,9 +528,6 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                     window.instance.executeString('chooseteam; menuselect 6');
                   } else {
                     window.instance.executeString('restart');
-                    setTimeout(() => {
-                      try { window.instance?.executeString('spectate'); } catch {}
-                    }, 3000);
                   }
                 }
               } catch {}
