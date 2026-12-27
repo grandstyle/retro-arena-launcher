@@ -429,6 +429,9 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     let countingStatusBots = false;
     let statusActiveCount = 0;
     let statusNonHostLines = 0;
+    entry.expectMapReload = () => {
+      if (gameId === 'hldm') waitingForHldmRestart = true;
+    };
     const isXash = gameId === 'hldm' || gameId === 'cs16';
     const rawMaxP = Number(roomObject.createSettings?.maxPlayers || 16);
     const botsN = Number(roomObject.createSettings?.botCount || 0);
@@ -568,7 +571,10 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   window.instance.executeString('fps_max 60');
                   window.instance.executeString('r_norefresh 1');
                   if (${gameId === 'cs16'}) {
-                    window.instance.executeString('chooseteam; menuselect 6');
+                    window.instance.executeString('chooseteam');
+                    setTimeout(() => {
+                      try { window.instance?.executeString('menuselect 6'); } catch {}
+                    }, 400);
                   } else {
                     window.instance.executeString('restart');
                   }
@@ -1491,12 +1497,14 @@ ipcMain.handle('host:command', async (_event, payload) => {
   if (!entry || !entry.win || entry.win.isDestroyed()) {
     return { ok: false, error: 'No active background host' };
   }
+  const parts = /^say\b/i.test(cmd) ? [cmd] : cmd.split(';').map(s => s.trim()).filter(Boolean);
   appendHostLog(entry.id, `> ${cmd}`);
   const ok = await entry.win.webContents.executeJavaScript(`
     (() => {
       try {
         if (window.instance && typeof window.instance.executeString === 'function') {
-          window.instance.executeString(${JSON.stringify(cmd)});
+          const cmds = ${JSON.stringify(parts)};
+          for (const c of cmds) window.instance.executeString(c);
           return true;
         }
         return false;
@@ -1532,8 +1540,42 @@ ipcMain.handle('host:command', async (_event, payload) => {
       }
     }, 600);
   }
+  const mapMatch = cmd.match(/\b(?:changelevel|map)\s+([a-zA-Z0-9_\-]+)/i);
+  if (mapMatch) {
+    if (entry.info.gameId === 'hldm' && typeof entry.expectMapReload === 'function') {
+      entry.expectMapReload();
+    }
+    await syncHostRoomMap(entry, mapMatch[1]);
+  }
   return { ok: true };
 });
+
+async function syncHostRoomMap(entry, map) {
+  const info = entry.info;
+  info.map = map;
+  if (info.roomObject?.createSettings) {
+    const cs = info.roomObject.createSettings;
+    cs.map = map;
+    cs.currentMap = map;
+    const mapEntry = GAME_CATALOG[info.gameId]?.maps?.find(m => m.map.toLowerCase() === map.toLowerCase());
+    if (cs.level) {
+      cs.level.map = map;
+      if (mapEntry) cs.level.image = mapEntry.image;
+    }
+    if (mapEntry && cs.image !== undefined) cs.image = mapEntry.image;
+    info.roomObject.updatedAt = Date.now();
+    try {
+      await fetch(`${CLOUD_API}/room/create?alias=${encodeURIComponent(info.roomAlias)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
+        body: JSON.stringify(info.roomObject),
+        signal: AbortSignal.timeout(5000)
+      });
+    } catch {}
+    sendHostPresenceUpdate(info);
+  }
+  notifyHostChanged();
+}
 
 ipcMain.handle('host:changeMap', async (_event, payload) => {
   const hostId = typeof payload === 'object' ? payload.hostId : null;
@@ -1544,15 +1586,18 @@ ipcMain.handle('host:changeMap', async (_event, payload) => {
   }
   const info = entry.info;
   const maxP = Number(info.roomObject?.createSettings?.maxPlayers || 16);
-  const cmd = (info.gameId === 'hldm' || info.gameId === 'cs16')
-    ? `maxplayers ${maxP}; changelevel ${map}`
-    : `map ${map}`;
-  appendHostLog(entry.id, `> ${cmd}`);
+  const isXashMap = info.gameId === 'hldm' || info.gameId === 'cs16';
+  const cmds = isXashMap ? [`maxplayers ${maxP}`, `changelevel ${map}`] : [`map ${map}`];
+  if (info.gameId === 'hldm' && typeof entry.expectMapReload === 'function') {
+    entry.expectMapReload();
+  }
+  appendHostLog(entry.id, `> ${cmds.join(' ; ')}`);
   const ok = await entry.win.webContents.executeJavaScript(`
     (() => {
       try {
         if (window.instance && typeof window.instance.executeString === 'function') {
-          window.instance.executeString(${JSON.stringify(cmd)});
+          const cmds = ${JSON.stringify(cmds)};
+          for (const c of cmds) window.instance.executeString(c);
           return true;
         }
         return false;
@@ -1563,25 +1608,7 @@ ipcMain.handle('host:changeMap', async (_event, payload) => {
   `).catch(() => false);
 
   if (ok) {
-    info.map = map;
-    if (info.roomObject?.createSettings) {
-      const cs = info.roomObject.createSettings;
-      cs.map = map;
-      const mapEntry = GAME_CATALOG[info.gameId]?.maps?.find(m => m.map === map);
-      if (cs.level) {
-        cs.level.map = map;
-        if (mapEntry) cs.level.image = mapEntry.image;
-      }
-      if (mapEntry && cs.image !== undefined) cs.image = mapEntry.image;
-      info.roomObject.updatedAt = Date.now();
-      fetch(`${CLOUD_API}/room/create?alias=${encodeURIComponent(info.roomAlias)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
-        body: JSON.stringify(info.roomObject),
-        signal: AbortSignal.timeout(5000)
-      }).catch(() => {});
-    }
-    notifyHostChanged();
+    await syncHostRoomMap(entry, map);
   } else {
     appendHostLog(entry.id, '⚠ Map-Wechsel wird von diesem Spiel-Port nicht über Remote-Konsole unterstützt.');
   }
