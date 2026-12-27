@@ -465,13 +465,16 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
       if (msg.includes('Electron Security Warning')) return;
       appendHostLog(hostId, msg);
       if (countingStatusBots) {
-        const mPlayers = msg.match(/players\s*:\s*(\d+)\s+active/i);
-        if (mPlayers) {
-          statusActiveCount = Math.max(statusActiveCount, Number(mPlayers[1]) || 0);
-        }
-        const mRow = msg.match(/(?:^|\]\s*)#\s*\d+\s+"([^"]+)"/);
-        if (mRow && mRow[1].toLowerCase() !== 'spectator') {
-          statusNonHostLines += 1;
+        for (const rawLine of msg.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          const mPlayers = line.match(/players\s*:\s*(\d+)\s+active/i);
+          if (mPlayers) {
+            statusActiveCount = Math.max(statusActiveCount, Number(mPlayers[1]) || 0);
+          }
+          const mRow = line.match(/(?:^|\]\s*)#\s*\d+\s+"([^"]+)"/);
+          if (mRow && mRow[1].toLowerCase() !== 'spectator') {
+            statusNonHostLines += 1;
+          }
         }
       }
       if (waitingForHldmRestart && msg.includes('Custom resource propagation complete')) {
@@ -1628,7 +1631,7 @@ ipcMain.handle('game:create', async (_event, config) => {
   if (gameId === 'hldm') {
     const reqBots = Number(botCount ?? 4);
     createSettings = {
-      botCount: (backgroundOnly && reqBots > 0) ? Math.min(16, reqBots + 1) : reqBots,
+      botCount: reqBots,
       botSkill: Number(botSkill ?? 2),
       gamename: 'valve',
       level: { map: mapEntry.map, image: mapEntry.image },
