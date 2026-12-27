@@ -434,22 +434,43 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     const startMoney = Number(roomObject.createSettings?.startMoney || 800);
     const cleanWelcome = String(welcomeMsg || '').replace(/[\r\n";]/g, ' ').trim();
     let lastWelcomeAt = 0;
+    let pendingInboundPeer = false;
+    let welcomeFallbackTimer = null;
+
+    const triggerWelcome = (delayMs = 2000) => {
+      if (!isXash || !cleanWelcome) return;
+      const nowTs = Date.now();
+      if (nowTs - lastWelcomeAt < 6000) return;
+      lastWelcomeAt = nowTs;
+      pendingInboundPeer = false;
+      if (welcomeFallbackTimer) {
+        clearTimeout(welcomeFallbackTimer);
+        welcomeFallbackTimer = null;
+      }
+      setTimeout(() => {
+        if (!win || win.isDestroyed()) return;
+        appendHostLog(hostId, `💬 Willkommensnachricht gesendet: ${cleanWelcome}`);
+        win.webContents.executeJavaScript(`
+          (() => { try { window.instance?.executeString(${JSON.stringify(`say ${cleanWelcome}`)}); } catch {} })();
+        `).catch(() => {});
+      }, delayMs);
+    };
 
     win.webContents.on('console-message', (_e, _lvl, msg) => {
       if (!msg || msg.startsWith('Writing file ')) return;
       if (msg.includes('Electron Security Warning')) return;
       appendHostLog(hostId, msg);
-      if (isXash && cleanWelcome && isXashPlayerJoinMsg(msg, 'Spectator')) {
-        const nowTs = Date.now();
-        if (nowTs - lastWelcomeAt > 6000) {
-          lastWelcomeAt = nowTs;
-          setTimeout(() => {
-            if (!win || win.isDestroyed()) return;
-            appendHostLog(hostId, `💬 Willkommensnachricht gesendet: ${cleanWelcome}`);
-            win.webContents.executeJavaScript(`
-              (() => { try { window.instance?.executeString(${JSON.stringify(`say ${cleanWelcome}`)}); } catch {} })();
-            `).catch(() => {});
-          }, 2500);
+      if (isXash && cleanWelcome) {
+        if (msg.includes('Tracking inbound connection to peer') || msg.includes('accepted channel:')) {
+          pendingInboundPeer = true;
+          if (welcomeFallbackTimer) clearTimeout(welcomeFallbackTimer);
+          welcomeFallbackTimer = setTimeout(() => {
+            if (pendingInboundPeer) triggerWelcome(500);
+          }, 6000);
+        } else if (pendingInboundPeer && msg.includes('Custom resource propagation complete')) {
+          triggerWelcome(2000);
+        } else if (isXashPlayerJoinMsg(msg, 'Spectator')) {
+          triggerWelcome(2500);
         }
       }
       if (isXash && !hostCmdsApplied && (msg.includes('Custom resource propagation complete') || msg.includes('player server started'))) {
@@ -677,18 +698,37 @@ async function launchGameWindow({ url, title, roomAlias, fullscreen, rtcServer, 
   const isXashHost = isOwner && (gameId === 'hldm' || gameId === 'cs16');
   if (isXashHost && cleanWelcome) {
     let lastWelcomeAt = 0;
+    let pendingInboundPeer = false;
+    let welcomeFallbackTimer = null;
     const hostWin = gameWindow;
-    hostWin.webContents.on('console-message', (_e, _lvl, msg) => {
-      if (!isXashPlayerJoinMsg(msg, currentSettings.playerName)) return;
+    const triggerWelcome = (delayMs = 2000) => {
       const nowTs = Date.now();
-      if (nowTs - lastWelcomeAt > 6000) {
-        lastWelcomeAt = nowTs;
-        setTimeout(() => {
-          if (!hostWin || hostWin.isDestroyed()) return;
-          hostWin.webContents.executeJavaScript(`
-            (() => { try { window.instance?.executeString(${JSON.stringify(`say ${cleanWelcome}`)}); } catch {} })();
-          `).catch(() => {});
-        }, 2500);
+      if (nowTs - lastWelcomeAt < 6000) return;
+      lastWelcomeAt = nowTs;
+      pendingInboundPeer = false;
+      if (welcomeFallbackTimer) {
+        clearTimeout(welcomeFallbackTimer);
+        welcomeFallbackTimer = null;
+      }
+      setTimeout(() => {
+        if (!hostWin || hostWin.isDestroyed()) return;
+        hostWin.webContents.executeJavaScript(`
+          (() => { try { window.instance?.executeString(${JSON.stringify(`say ${cleanWelcome}`)}); } catch {} })();
+        `).catch(() => {});
+      }, delayMs);
+    };
+    hostWin.webContents.on('console-message', (_e, _lvl, msg) => {
+      if (!msg) return;
+      if (msg.includes('Tracking inbound connection to peer') || msg.includes('accepted channel:')) {
+        pendingInboundPeer = true;
+        if (welcomeFallbackTimer) clearTimeout(welcomeFallbackTimer);
+        welcomeFallbackTimer = setTimeout(() => {
+          if (pendingInboundPeer) triggerWelcome(500);
+        }, 6000);
+      } else if (pendingInboundPeer && msg.includes('Custom resource propagation complete')) {
+        triggerWelcome(2000);
+      } else if (isXashPlayerJoinMsg(msg, currentSettings.playerName)) {
+        triggerWelcome(2500);
       }
     });
   }
