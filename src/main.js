@@ -409,8 +409,8 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     };
 
     const win = new BrowserWindow({
-      width: 640,
-      height: 480,
+      width: 64,
+      height: 64,
       show: false,
       backgroundColor: '#000000',
       webPreferences: {
@@ -430,8 +430,9 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     let countingStatusBots = false;
     let statusActiveCount = 0;
     let statusNonHostLines = 0;
+    let lastSpecRescueAt = 0;
     entry.expectMapReload = () => {
-      if (gameId === 'hldm') waitingForHldmMapChange = true;
+      if (isXash) waitingForHldmMapChange = true;
     };
     const isXash = gameId === 'hldm' || gameId === 'cs16';
     const rawMaxP = Number(roomObject.createSettings?.maxPlayers || 16);
@@ -485,6 +486,40 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
           }
         }
       }
+      if (isXash && hostCmdsApplied && !waitingForHldmRestart) {
+        const mSpawn = msg.match(/Spawn Server:\s*([a-zA-Z0-9_\-]+)/i);
+        if (mSpawn) {
+          waitingForHldmMapChange = true;
+          const nextMap = mSpawn[1];
+          if (nextMap && nextMap.toLowerCase() !== String(entry.info.map || '').toLowerCase()) {
+            syncHostRoomMap(entry, nextMap).catch(() => {});
+          }
+        } else if (/\bkilled\s+Spectator\b/i.test(msg)) {
+          const nowTs = Date.now();
+          if (nowTs - lastSpecRescueAt > 10000) {
+            lastSpecRescueAt = nowTs;
+            appendHostLog(hostId, '🛡 Spectator war als Spieler aktiv — wechsle sofort zurück in Spectator...');
+            setTimeout(() => {
+              if (!win || win.isDestroyed()) return;
+              win.webContents.executeJavaScript(`
+                (() => {
+                  try {
+                    if (window.instance && typeof window.instance.executeString === 'function') {
+                      window.instance.executeString('allow_spectators 1');
+                      if (${gameId === 'cs16'}) {
+                        window.instance.executeString('chooseteam');
+                        setTimeout(() => { try { window.instance?.executeString('menuselect 6'); } catch {} }, 400);
+                      } else {
+                        window.instance.executeString('spectate');
+                      }
+                    }
+                  } catch {}
+                })();
+              `).catch(() => {});
+            }, 800);
+          }
+        }
+      }
       if (waitingForHldmMapChange && msg.includes('Custom resource propagation complete')) {
         waitingForHldmMapChange = false;
         setTimeout(() => {
@@ -498,9 +533,17 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   window.instance.executeString('allow_spectators 1');
                   window.instance.executeString('sv_gravity ${gravity}');
                   if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
+                  if (${gameId === 'cs16'}) window.instance.executeString('mp_startmoney ${startMoney}');
                   window.instance.executeString('fps_max 60');
                   window.instance.executeString('r_norefresh 1');
-                  window.instance.executeString('spectate');
+                  window.instance.executeString('gl_picmip 3');
+                  window.instance.executeString('gl_max_size 64');
+                  if (${gameId === 'cs16'}) {
+                    window.instance.executeString('chooseteam');
+                    setTimeout(() => { try { window.instance?.executeString('menuselect 6'); } catch {} }, 400);
+                  } else {
+                    window.instance.executeString('spectate');
+                  }
                 }
               } catch {}
             })();
@@ -524,6 +567,8 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   if (${fragLim} > 0) window.instance.executeString('mp_fraglimit ${fragLim}');
                   window.instance.executeString('fps_max 60');
                   window.instance.executeString('r_norefresh 1');
+                  window.instance.executeString('gl_picmip 3');
+                  window.instance.executeString('gl_max_size 64');
                   window.instance.executeString('spectate');
                 }
               } catch {}
@@ -598,6 +643,8 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                   if (${gameId === 'cs16'}) window.instance.executeString('mp_startmoney ${startMoney}');
                   window.instance.executeString('fps_max 60');
                   window.instance.executeString('r_norefresh 1');
+                  window.instance.executeString('gl_picmip 3');
+                  window.instance.executeString('gl_max_size 64');
                   if (${gameId === 'cs16'}) {
                     window.instance.executeString('chooseteam');
                     setTimeout(() => {
