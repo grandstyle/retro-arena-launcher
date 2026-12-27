@@ -261,14 +261,40 @@ async function init() {
       }
     } catch {}
   }, 2000);
+  let hostLogPaused = false;
+  const updatePauseLogBtn = () => {
+    const btn = document.getElementById('btn-pause-host-log');
+    if (!btn) return;
+    const isEn = (settings?.lang || 'de') === 'en';
+    btn.textContent = hostLogPaused ? (isEn ? '▶ RESUME' : '▶ WEITER') : '⏸ PAUSE';
+    btn.classList.toggle('primary', hostLogPaused);
+  };
+  document.getElementById('btn-pause-host-log')?.addEventListener('click', async () => {
+    window.retroSounds.playClick();
+    hostLogPaused = !hostLogPaused;
+    updatePauseLogBtn();
+    if (!hostLogPaused) {
+      const host = getSelectedHost();
+      const out = document.getElementById('host-log-output');
+      if (host && out) {
+        const logs = await window.retroApi.getHostLogs(host.id);
+        out.textContent = logs.join('\n') || '—';
+        out.scrollTop = out.scrollHeight;
+      }
+    }
+  });
   window.retroApi.onHostLog((payload) => {
+    if (hostLogPaused) return;
     const out = document.getElementById('host-log-output');
     if (!out) return;
     const hostId = typeof payload === 'object' ? payload.hostId : null;
     const line = typeof payload === 'object' ? payload.line : payload;
     if (hostId && selectedHostId && hostId !== selectedHostId) return;
+    const wasAtBottom = (out.scrollHeight - out.scrollTop - out.clientHeight) < 40;
     out.textContent += (out.textContent ? '\n' : '') + line;
-    out.scrollTop = out.scrollHeight;
+    if (wasAtBottom) {
+      out.scrollTop = out.scrollHeight;
+    }
   });
 }
 
@@ -379,6 +405,9 @@ function bindEvents() {
     window.retroSounds.playClick();
     inp.value = '';
     await window.retroApi.sendHostCommand(host.id, cmd);
+    if (/^(changelevel|map|addbot|kick)\b/i.test(cmd)) {
+      setTimeout(() => refreshRooms(true), 1200);
+    }
   };
   document.getElementById('btn-host-send-cmd').addEventListener('click', sendHostCmd);
   document.getElementById('host-cmd-input').addEventListener('keydown', (e) => {

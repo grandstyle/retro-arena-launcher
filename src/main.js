@@ -475,9 +475,13 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
           if (mPlayers) {
             statusActiveCount = Math.max(statusActiveCount, Number(mPlayers[1]) || 0);
           }
-          const mRow = line.match(/(?:^|\]\s*)#\s*\d+\s+"([^"]+)"/);
-          if (mRow && mRow[1].toLowerCase() !== 'spectator') {
+          if (/\bBot\b.*0\.0\.0\.0/.test(line)) {
             statusNonHostLines += 1;
+          } else {
+            const mRow = line.match(/(?:^|\]\s*)#\s*\d+\s+"([^"]+)"/);
+            if (mRow && mRow[1].toLowerCase() !== 'spectator') {
+              statusNonHostLines += 1;
+            }
           }
         }
       }
@@ -1549,12 +1553,15 @@ ipcMain.handle('host:command', async (_event, payload) => {
       const curBots = Number(cs.botCount || 0);
       cs.botCount = /^addbot\b/i.test(cmd) ? Math.min(16, curBots + 1) : Math.max(0, curBots - 1);
       entry.info.roomObject.updatedAt = Date.now();
-      fetch(`${CLOUD_API}/room/create?alias=${encodeURIComponent(entry.info.roomAlias)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
-        body: JSON.stringify(entry.info.roomObject),
-        signal: AbortSignal.timeout(5000)
-      }).catch(() => {});
+      try {
+        await fetch(`${CLOUD_API}/room/create?alias=${encodeURIComponent(entry.info.roomAlias)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://dos.zone', Referer: 'https://dos.zone/mp/' },
+          body: JSON.stringify(entry.info.roomObject),
+          signal: AbortSignal.timeout(5000)
+        });
+      } catch {}
+      sendHostPresenceUpdate(entry.info);
     }
     setTimeout(() => {
       if (entry.win && !entry.win.isDestroyed()) {
