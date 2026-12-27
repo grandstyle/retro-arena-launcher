@@ -338,11 +338,28 @@ function stopBackgroundHost(hostId) {
     }
     activeHosts.delete(entry.id);
     if (entry.win && !entry.win.isDestroyed()) {
-      entry.win.close();
+      entry.win.destroy();
     }
+    entry.win = null;
     finishHostBoot(entry.id);
   }
   notifyHostChanged();
+}
+
+function isXashPlayerJoinMsg(msg, ignoreName) {
+  if (!msg || typeof msg !== 'string') return false;
+  const trimmed = msg.trim();
+  if (!trimmed) return false;
+  if (/\[BOT\]|\bBOT\b|fakeclient|\bSpectator\b/i.test(trimmed)) return false;
+  if (ignoreName && trimmed.toLowerCase().includes(String(ignoreName).toLowerCase())) return false;
+  if (/\b(disconnected|not connected|webrtc|ice|turn|stun|peer|signaling|socket|humblenet|relay|server)\b/i.test(trimmed)) return false;
+  if (/\b(entered the game|has joined the game|joined the game|is joining the (Terrorist|Counter-Terrorist) force)\b/i.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:\[[^\]]+\]\s*)?[^:\r\n]{1,40}\s+connected\.?$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
 }
 
 function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcServer, ordered, hostPeerId, welcomeMsg }) {
@@ -416,18 +433,24 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
     const fragLim = Number(roomObject.createSettings?.fragLimit || 0);
     const startMoney = Number(roomObject.createSettings?.startMoney || 800);
     const cleanWelcome = String(welcomeMsg || '').replace(/[\r\n";]/g, ' ').trim();
+    let lastWelcomeAt = 0;
 
     win.webContents.on('console-message', (_e, _lvl, msg) => {
       if (!msg || msg.startsWith('Writing file ')) return;
       if (msg.includes('Electron Security Warning')) return;
       appendHostLog(hostId, msg);
-      if (isXash && cleanWelcome && msg.includes('entered the game') && !msg.includes('[BOT]') && !msg.includes('Spectator')) {
-        setTimeout(() => {
-          if (!win || win.isDestroyed()) return;
-          win.webContents.executeJavaScript(`
-            (() => { try { window.instance?.executeString(${JSON.stringify(`say "${cleanWelcome}"`)}); } catch {} })();
-          `).catch(() => {});
-        }, 2500);
+      if (isXash && cleanWelcome && isXashPlayerJoinMsg(msg, 'Spectator')) {
+        const nowTs = Date.now();
+        if (nowTs - lastWelcomeAt > 6000) {
+          lastWelcomeAt = nowTs;
+          setTimeout(() => {
+            if (!win || win.isDestroyed()) return;
+            appendHostLog(hostId, `💬 Willkommensnachricht gesendet: ${cleanWelcome}`);
+            win.webContents.executeJavaScript(`
+              (() => { try { window.instance?.executeString(${JSON.stringify(`say ${cleanWelcome}`)}); } catch {} })();
+            `).catch(() => {});
+          }, 2500);
+        }
       }
       if (isXash && !hostCmdsApplied && (msg.includes('Custom resource propagation complete') || msg.includes('player server started'))) {
         hostCmdsApplied = true;
@@ -460,6 +483,10 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
           `).catch(() => {});
         }, 1500);
       }
+    });
+
+    win.webContents.on('will-prevent-unload', (event) => {
+      event.preventDefault();
     });
 
     win.webContents.on('will-navigate', (event, navUrl) => {
@@ -604,7 +631,7 @@ function createMainWindow() {
   });
 }
 
-async function launchGameWindow({ url, title, roomAlias, fullscreen, rtcServer, ordered, lang, gameId, isOwner, room }) {
+async function launchGameWindow({ url, title, roomAlias, fullscreen, rtcServer, ordered, lang, gameId, isOwner, room, welcomeMsg }) {
   if (gameWindow && !gameWindow.isDestroyed()) {
     gameWindow.close();
   }
@@ -643,6 +670,32 @@ async function launchGameWindow({ url, title, roomAlias, fullscreen, rtcServer, 
       nodeIntegration: false,
       sandbox: false
     }
+  });
+
+  // Auto-send welcome message for foreground-hosted Half-Life DM / CS 1.6 servers
+  const cleanWelcome = String(welcomeMsg || '').replace(/[\r\n";]/g, ' ').trim();
+  const isXashHost = isOwner && (gameId === 'hldm' || gameId === 'cs16');
+  if (isXashHost && cleanWelcome) {
+    let lastWelcomeAt = 0;
+    const hostWin = gameWindow;
+    hostWin.webContents.on('console-message', (_e, _lvl, msg) => {
+      if (!isXashPlayerJoinMsg(msg, currentSettings.playerName)) return;
+      const nowTs = Date.now();
+      if (nowTs - lastWelcomeAt > 6000) {
+        lastWelcomeAt = nowTs;
+        setTimeout(() => {
+          if (!hostWin || hostWin.isDestroyed()) return;
+          hostWin.webContents.executeJavaScript(`
+            (() => { try { window.instance?.executeString(${JSON.stringify(`say ${cleanWelcome}`)}); } catch {} })();
+          `).catch(() => {});
+        }, 2500);
+      }
+    });
+  }
+
+  // Allow closing game window without being blocked by DOS.Zone beforeunload handlers
+  gameWindow.webContents.on('will-prevent-unload', (event) => {
+    event.preventDefault();
   });
 
   // Prevent UT99 / DOS.Zone top-level redirect scripts from hijacking our game window
@@ -1618,7 +1671,8 @@ ipcMain.handle('game:create', async (_event, config) => {
     lang: currentSettings.lang,
     gameId,
     isOwner: true,
-    room: roomObject
+    room: roomObject,
+    welcomeMsg
   });
 });
 
@@ -1659,7 +1713,7 @@ setInterval(async () => {
     entry.restarting = true;
     entry.missedChecks = 0;
     if (entry.win && !entry.win.isDestroyed()) {
-      try { entry.win.close(); } catch {}
+      try { entry.win.destroy(); } catch {}
     }
     entry.win = null;
     if (entry.info.roomObject) {
