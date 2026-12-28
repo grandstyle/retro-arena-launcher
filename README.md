@@ -6,6 +6,18 @@ Play classic late-90s arena shooters directly from a unified desktop client with
 
 ---
 
+## Screenshots
+
+| Game Selection & Live Overview | Live Server Browser (Half-Life DM) |
+|---|---|
+| ![Home Screen](docs/screenshots/home.png) | ![Half-Life DM Server Browser](docs/screenshots/server-browser-hldm.png) |
+
+| Create Server & Background Hosting | Skins, Custom Crosshair & Autoexec |
+|---|---|
+| ![Create Server Dialog](docs/screenshots/create-server.png) | ![Skins & Options](docs/screenshots/options-crosshair.png) |
+
+---
+
 ## Supported Games
 
 - **Half-Life Deathmatch** (1998) — Xash3D FWGS
