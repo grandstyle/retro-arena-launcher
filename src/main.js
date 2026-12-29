@@ -1715,7 +1715,7 @@ ipcMain.handle('host:join', async (_event, hostId) => {
   });
 });
 
-ipcMain.handle('game:create', async (_event, config) => {
+async function createHostedGame(config) {
   const { gameId, name, map, maxPlayers, botCount, botSkill, gametype, fragLimit, timeLimit, flagLimit, teamplay, gravity, startMoney, welcomeMsg, backgroundOnly } = config;
   const gameMeta = GAME_CATALOG[gameId];
   if (!gameMeta) throw new Error('Unknown game');
@@ -1889,7 +1889,52 @@ ipcMain.handle('game:create', async (_event, config) => {
     room: roomObject,
     welcomeMsg
   });
-});
+}
+
+ipcMain.handle('game:create', (_event, config) => createHostedGame(config));
+
+function getCliArgValue(name) {
+  const prefix = `--${name}=`;
+  for (let i = 1; i < process.argv.length; i++) {
+    const arg = process.argv[i];
+    if (arg.startsWith(prefix)) {
+      return arg.slice(prefix.length).replace(/^"(.*)"$/, '$1').trim();
+    }
+    if (arg === `--${name}` && i + 1 < process.argv.length) {
+      return process.argv[i + 1].replace(/^"(.*)"$/, '$1').trim();
+    }
+  }
+  return null;
+}
+
+async function runAutoHostConfig(configPath) {
+  if (!configPath) return;
+  const resolvedPath = path.isAbsolute(configPath) ? configPath : path.resolve(process.cwd(), configPath);
+  if (!fs.existsSync(resolvedPath)) {
+    console.error(`[AutoHost] Config file not found: ${resolvedPath}`);
+    return;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolvedPath, 'utf8'));
+  } catch (err) {
+    console.error(`[AutoHost] Failed to parse JSON (${resolvedPath}):`, err.message);
+    return;
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : (Array.isArray(parsed?.servers) ? parsed.servers : (parsed && typeof parsed === 'object' && parsed.gameId ? [parsed] : []));
+
+  for (const srv of list) {
+    if (!srv || typeof srv !== 'object' || srv.enabled === false || !srv.gameId) continue;
+    try {
+      await createHostedGame({ ...srv, backgroundOnly: true });
+      await new Promise((r) => setTimeout(r, 1500));
+    } catch (err) {
+      console.error(`[AutoHost] Failed to start server "${srv.name || srv.map || srv.gameId}":`, err.message);
+    }
+  }
+}
 
 function getHostLookupKey(gameId, peerId) {
   if (gameId === 'cs16') return `cs16.${peerId}`;
@@ -1951,6 +1996,21 @@ setInterval(async () => {
 app.whenReady().then(() => {
   currentSettings = loadSettings();
   createMainWindow();
+
+  const startMinimized = process.argv.includes('--minimized');
+  const autoHostPath = getCliArgValue('autohost');
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (startMinimized) {
+      mainWindow.minimize();
+    }
+    if (autoHostPath) {
+      mainWindow.webContents.once('did-finish-load', () => {
+        setTimeout(() => {
+          runAutoHostConfig(autoHostPath).catch(() => {});
+        }, 1500);
+      });
+    }
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

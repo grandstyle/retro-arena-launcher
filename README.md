@@ -50,6 +50,37 @@ Download the latest release from the [GitHub Releases](https://github.com/grands
 
 ---
 
+## Automated Background Hosting (CLI / `.bat`)
+
+You can launch Retro Arena Launcher with `--autohost="path\to\servers.json"` (and optionally `--minimized`) to automatically boot one or more background servers on startup (using the built-in sequential boot queue and 24/7 Watchdog):
+
+```bat
+start "" "Retro-Arena-Launcher.exe" --autohost="servers.json"
+```
+
+Example `servers.json` (leave as `[]` if you don't want any servers started automatically):
+
+```json
+[
+  {
+    "gameId": "hldm",
+    "name": "My Retro Arena Server",
+    "map": "crossfire",
+    "maxPlayers": 16,
+    "botCount": 4,
+    "botSkill": 2,
+    "fragLimit": 100,
+    "timeLimit": 0,
+    "gravity": 800,
+    "welcomeMsg": "Welcome! Have fun!"
+  }
+]
+```
+
+Supported `gameId` values: `hldm`, `q2`, `q3`, `ut`, `cs16` (optional `"enabled": false` skips an entry).
+
+---
+
 ## Build from Source
 
 ```bash
