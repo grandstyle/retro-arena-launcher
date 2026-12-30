@@ -462,7 +462,6 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
                 if (${gameId === 'cs16'}) window.instance.executeString('mp_startmoney ${startMoney}');
                 window.instance.executeString('fps_max 60');
                 window.instance.executeString('r_norefresh 1');
-                window.instance.executeString('gl_picmip 3');
                 window.instance.executeString('gl_max_size 64');
                 if (${gameId === 'cs16'}) {
                   window.instance.executeString('chooseteam');
@@ -488,14 +487,13 @@ function launchBackgroundHostWindow({ url, roomObject, gameId, name, map, rtcSer
               countingStatusBots = false;
               if (!win || win.isDestroyed()) return;
               const existing = Math.max(Math.max(0, statusActiveCount - 1), statusNonHostLines);
-              const needed = Math.max(0, targetBots - existing);
-              if (needed === 0) {
-                appendHostLog(hostId, `🤖 ${existing} Bot(s) bereits aktiv — keine weiteren Bots nötig.`);
+              if (existing > 0) {
+                appendHostLog(hostId, `🤖 ${existing} Bot(s) bereits aktiv — Bot-Verwaltung bleibt bei DOS.Zone (kein addbot).`);
               } else {
-                appendHostLog(hostId, `🤖 ${existing}/${targetBots} Bots aktiv — ergänze ${needed} Bot(s)...`);
+                appendHostLog(hostId, `🤖 0/${targetBots} Bots aktiv — spawne ${targetBots} Bot(s)...`);
                 win.webContents.executeJavaScript(`
                   (() => {
-                    const n = ${needed};
+                    const n = ${targetBots};
                     for (let i = 0; i < n; i++) {
                       setTimeout(() => {
                         try { window.instance?.executeString('addbot'); } catch {}
